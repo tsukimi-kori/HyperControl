@@ -92,6 +92,9 @@
     <string name="hc_control_center">控制中心</string>
     <string name="hc_control_center_shape">快捷按钮圆角方形</string>
     <string name="hc_control_center_shape_desc">仅主网格快捷按钮</string>
+    <string name="hc_super_island">超级岛</string>
+    <string name="hc_island_pull_down_stretch">更细腻的下拉动画</string>
+    <string name="hc_media_island_unlock_whitelist">移除媒体超级岛下拉白名单</string>
     <string name="hc_windowing">小窗</string>
     <string name="hc_ui28">禁用小窗拖到顶部全屏</string>
     <string name="hc_ui29">保留小窗状态</string>

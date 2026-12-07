@@ -22,6 +22,7 @@ object SystemUiHooks {
         installFeature("freeform fullscreen drag") { FreeformHook.install(loader) }
         installFeature("control-center shortcut shape") { ControlCenterShapeHook.install(loader) }
         installFeature("media island") { MediaIslandHook.install(loader) }
+        installFeature("super island") { SuperIslandHook.install(loader) }
         installFeature("mobile type text") { MobileTextHook.install(loader) }
     }
 
