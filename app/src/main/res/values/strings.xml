@@ -95,6 +95,8 @@
     <string name="hc_super_island">Super island</string>
     <string name="hc_island_pull_down_stretch">Smoother dynamic island pull-down animation</string>
     <string name="hc_media_island_unlock_whitelist">Remove media dynamic island pull-down whitelist</string>
+    <string name="hc_lockscreen">Lock screen</string>
+    <string name="hc_persistent_lockscreen_notifications">Persistent lock screen notifications</string>
     <string name="hc_windowing">Floating windows</string>
     <string name="hc_ui28">Disable drag-to-top fullscreen</string>
     <string name="hc_ui29">Keep floating</string>

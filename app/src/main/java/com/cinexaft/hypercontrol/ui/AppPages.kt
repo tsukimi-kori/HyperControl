@@ -35,6 +35,8 @@ object AppPages {
         page.group(R.string.hc_super_island)
             .feature(29, R.string.hc_island_pull_down_stretch, R.string.hc_empty_summary)
             .feature(30, R.string.hc_media_island_unlock_whitelist, R.string.hc_empty_summary)
+        page.group(R.string.hc_lockscreen)
+            .feature(31, R.string.hc_persistent_lockscreen_notifications, R.string.hc_empty_summary)
         page.group(R.string.hc_windowing)
             .feature(24, R.string.hc_ui28, R.string.hc_ui29)
     }

@@ -160,7 +160,8 @@ public final class Entry extends XposedModule {
             "settings_disable_simplified_colormode", "securitycenter_clipboard_toast", // 25–26
             "securitycenter_more_battery_info", // 27
             "control_center_rounded_square", // 28
-            "island_pull_down_stretch", "media_super_island_unlock_whitelist" // 29–30 — append only
+            "island_pull_down_stretch", "media_super_island_unlock_whitelist", // 29–30
+            "persistent_lockscreen_notifications" // 31 — append only
         };
         private static final class Snapshot {
             final boolean[] flags;
@@ -178,7 +179,7 @@ public final class Entry extends XposedModule {
         public static synchronized void bind(Context context, String pkg) {
             int[] features = switch (pkg) {
                 case SETTINGS -> new int[]{25};
-                case SYSTEM_UI -> new int[]{0, 7, 8, 9, 10, 12, 24, 28, 29, 30};
+                case SYSTEM_UI -> new int[]{0, 7, 8, 9, 10, 12, 24, 28, 29, 30, 31};
                 case POWER -> new int[]{3, 4};
                 case HTML -> new int[]{5};
                 case DOWNLOADS -> new int[]{6};
