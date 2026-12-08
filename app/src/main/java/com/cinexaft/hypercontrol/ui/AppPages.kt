@@ -30,6 +30,7 @@ object AppPages {
             .feature(10, R.string.hc_ui10, R.string.hc_ui21)
             .feature(12, R.string.hc_ui11, R.string.hc_ui22)
             .add(MobileTextPreference(page.context))
+        Pages.link(page, Pages.ICON_TUNER, R.string.hc_icon_tuner_desc)
         page.group(R.string.hc_control_center)
             .feature(28, R.string.hc_control_center_shape, R.string.hc_control_center_shape_desc)
         page.group(R.string.hc_super_island)

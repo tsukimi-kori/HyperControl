@@ -148,6 +148,21 @@ public final class Entry extends XposedModule {
     }
     public static final class State {
         public static final String MOBILE_TEXT = "hypercontrol_mobile_type_text";
+        public static final String ICON_MOBILE_ROW_STYLE = "hypercontrol_icon_mobile_row_style";
+        public static final String ICON_CELLULAR_TYPE_ORDER = "hypercontrol_icon_cellular_type_order";
+        public static final String ICON_TYPE_SIZE_PERCENT = "hypercontrol_icon_type_size_percent";
+        public static final String ICON_TYPE_WEIGHT = "hypercontrol_icon_type_weight";
+        public static final String ICON_NON_DEFAULT_SIM_VISIBILITY = "hypercontrol_icon_non_default_sim_visibility";
+        public static final String CC_BATTERY_PERCENT_STYLE = "hypercontrol_cc_battery_percent_style";
+        public static final String CC_CARRIER_BADGE_ONE = "hypercontrol_cc_carrier_badge_one";
+        public static final String CC_CARRIER_BADGE_TWO = "hypercontrol_cc_carrier_badge_two";
+        public static final String CC_ICON_ROW_OVERRIDES = "hypercontrol_cc_icon_row_overrides";
+        private static final String[] SYSTEM_UI_EXTRA_KEYS = {
+            MOBILE_TEXT, ICON_MOBILE_ROW_STYLE, ICON_CELLULAR_TYPE_ORDER,
+            ICON_TYPE_SIZE_PERCENT, ICON_TYPE_WEIGHT, ICON_NON_DEFAULT_SIM_VISIBILITY,
+            CC_BATTERY_PERCENT_STYLE, CC_CARRIER_BADGE_ONE, CC_CARRIER_BADGE_TWO,
+            CC_ICON_ROW_OVERRIDES
+        };
         // Stable feature slots; null entries must not be removed or renumbered.
         private static final String[] KEYS = {
             "hide_media_island", null, null, "power_dont_kill", "power_disable_cloud", // 0–4
@@ -161,14 +176,55 @@ public final class Entry extends XposedModule {
             "securitycenter_more_battery_info", // 27
             "control_center_rounded_square", // 28
             "island_pull_down_stretch", "media_super_island_unlock_whitelist", // 29–30
-            "persistent_lockscreen_notifications" // 31 — append only
+            "persistent_lockscreen_notifications", // 31
+            "icon_cellular_type_single", "icon_cellular_type_small_5ga", // 32–33
+            "icon_type_typography", "cc_hide_date", "cc_carrier_two_line", // 34–36
+            "cc_carrier_show_badge", "cc_carrier_show_non_data_type" // 37–38 — append only
         };
         private static final class Snapshot {
             final boolean[] flags;
             final String mobileText;
-            Snapshot(boolean[] flags, String mobileText) { this.flags = flags; this.mobileText = mobileText; }
+            final int iconMobileRowStyle;
+            final int iconCellularTypeOrder;
+            final int iconTypeSizePercent;
+            final int iconTypeWeight;
+            final int iconNonDefaultSimVisibility;
+            final int ccBatteryPercentStyle;
+            final String ccCarrierBadgeOne;
+            final String ccCarrierBadgeTwo;
+            final String ccIconRowOverrides;
+            Snapshot(boolean[] flags, String mobileText, int iconMobileRowStyle,
+                     int iconCellularTypeOrder, int iconTypeSizePercent, int iconTypeWeight,
+                     int iconNonDefaultSimVisibility, int ccBatteryPercentStyle,
+                     String ccCarrierBadgeOne, String ccCarrierBadgeTwo, String ccIconRowOverrides) {
+                this.flags = flags;
+                this.mobileText = mobileText;
+                this.iconMobileRowStyle = iconMobileRowStyle;
+                this.iconCellularTypeOrder = iconCellularTypeOrder;
+                this.iconTypeSizePercent = iconTypeSizePercent;
+                this.iconTypeWeight = iconTypeWeight;
+                this.iconNonDefaultSimVisibility = iconNonDefaultSimVisibility;
+                this.ccBatteryPercentStyle = ccBatteryPercentStyle;
+                this.ccCarrierBadgeOne = ccCarrierBadgeOne;
+                this.ccCarrierBadgeTwo = ccCarrierBadgeTwo;
+                this.ccIconRowOverrides = ccIconRowOverrides;
+            }
+            boolean sameAs(Snapshot other) {
+                return Arrays.equals(flags, other.flags)
+                    && TextUtils.equals(mobileText, other.mobileText)
+                    && iconMobileRowStyle == other.iconMobileRowStyle
+                    && iconCellularTypeOrder == other.iconCellularTypeOrder
+                    && iconTypeSizePercent == other.iconTypeSizePercent
+                    && iconTypeWeight == other.iconTypeWeight
+                    && iconNonDefaultSimVisibility == other.iconNonDefaultSimVisibility
+                    && ccBatteryPercentStyle == other.ccBatteryPercentStyle
+                    && TextUtils.equals(ccCarrierBadgeOne, other.ccCarrierBadgeOne)
+                    && TextUtils.equals(ccCarrierBadgeTwo, other.ccCarrierBadgeTwo)
+                    && TextUtils.equals(ccIconRowOverrides, other.ccIconRowOverrides);
+            }
         }
-        private static volatile Snapshot snapshot = new Snapshot(new boolean[KEYS.length], null);
+        private static volatile Snapshot snapshot = new Snapshot(
+            new boolean[KEYS.length], null, 0, 0, 100, 400, 0, 0, null, null, null);
         private static final CopyOnWriteArraySet<Runnable> listeners = new CopyOnWriteArraySet<>();
         private static ContentResolver resolver;
         private static ContentObserver observer;
@@ -179,7 +235,7 @@ public final class Entry extends XposedModule {
         public static synchronized void bind(Context context, String pkg) {
             int[] features = switch (pkg) {
                 case SETTINGS -> new int[]{25};
-                case SYSTEM_UI -> new int[]{0, 7, 8, 9, 10, 12, 24, 28, 29, 30, 31};
+                case SYSTEM_UI -> new int[]{0, 7, 8, 9, 10, 12, 24, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38};
                 case POWER -> new int[]{3, 4};
                 case HTML -> new int[]{5};
                 case DOWNLOADS -> new int[]{6};
@@ -209,7 +265,9 @@ public final class Entry extends XposedModule {
                     resolver.registerContentObserver(Settings.Global.getUriFor(setting(KEYS[feature])), false, candidate);
                 }
                 if (SYSTEM_UI.equals(pkg)) {
-                    resolver.registerContentObserver(Settings.Global.getUriFor(MOBILE_TEXT), false, candidate);
+                    for (String extra : SYSTEM_UI_EXTRA_KEYS) {
+                        resolver.registerContentObserver(Settings.Global.getUriFor(extra), false, candidate);
+                    }
                 }
                 observer = candidate;
                 Log.i(Hooks.TAG, "Live settings observing: " + pkg);
@@ -220,21 +278,48 @@ public final class Entry extends XposedModule {
             }
             reload();
         }
+        private static int readInt(String key, int defaultValue, int previous) {
+            try { return Settings.Global.getInt(resolver, key, defaultValue); }
+            catch (Throwable error) { Reflect.log(error); return previous; }
+        }
+        private static String readString(String key, String fallback) {
+            try { return Settings.Global.getString(resolver, key); }
+            catch (Throwable error) { Reflect.log(error); return fallback; }
+        }
         private static synchronized void reload() {
             if (resolver == null || boundFeatures == null) return;
             Snapshot before = snapshot;
             boolean[] loaded = before.flags.clone();
-            String text = before.mobileText;
             for (int feature : boundFeatures) {
-                try { loaded[feature] = Settings.Global.getInt(resolver, setting(KEYS[feature]), 0) == 1; }
-                catch (Throwable error) { Reflect.log(error); }
+                loaded[feature] = readInt(setting(KEYS[feature]), 0, loaded[feature] ? 1 : 0) == 1;
             }
+            String text = before.mobileText;
+            int mobileRowStyle = before.iconMobileRowStyle;
+            int cellularTypeOrder = before.iconCellularTypeOrder;
+            int typeSizePercent = before.iconTypeSizePercent;
+            int typeWeight = before.iconTypeWeight;
+            int nonDefaultSim = before.iconNonDefaultSimVisibility;
+            int ccBatteryStyle = before.ccBatteryPercentStyle;
+            String badgeOne = before.ccCarrierBadgeOne;
+            String badgeTwo = before.ccCarrierBadgeTwo;
+            String rowOverrides = before.ccIconRowOverrides;
             if (SYSTEM_UI.equals(boundPackage)) {
-                try { text = Settings.Global.getString(resolver, MOBILE_TEXT); }
-                catch (Throwable error) { Reflect.log(error); }
+                text = readString(MOBILE_TEXT, text);
+                mobileRowStyle = readInt(ICON_MOBILE_ROW_STYLE, 0, mobileRowStyle);
+                cellularTypeOrder = readInt(ICON_CELLULAR_TYPE_ORDER, 0, cellularTypeOrder);
+                typeSizePercent = readInt(ICON_TYPE_SIZE_PERCENT, 100, typeSizePercent);
+                typeWeight = readInt(ICON_TYPE_WEIGHT, 400, typeWeight);
+                nonDefaultSim = readInt(ICON_NON_DEFAULT_SIM_VISIBILITY, 0, nonDefaultSim);
+                ccBatteryStyle = readInt(CC_BATTERY_PERCENT_STYLE, 0, ccBatteryStyle);
+                badgeOne = readString(CC_CARRIER_BADGE_ONE, badgeOne);
+                badgeTwo = readString(CC_CARRIER_BADGE_TWO, badgeTwo);
+                rowOverrides = readString(CC_ICON_ROW_OVERRIDES, rowOverrides);
             }
-            if (Arrays.equals(before.flags, loaded) && TextUtils.equals(before.mobileText, text)) return;
-            snapshot = new Snapshot(loaded, text);
+            Snapshot next = new Snapshot(loaded, text, mobileRowStyle, cellularTypeOrder,
+                typeSizePercent, typeWeight, nonDefaultSim, ccBatteryStyle,
+                badgeOne, badgeTwo, rowOverrides);
+            if (before.sameAs(next)) return;
+            snapshot = next;
             StringBuilder changed = new StringBuilder();
             for (int feature : boundFeatures) {
                 if (before.flags[feature] != loaded[feature]) {
@@ -243,6 +328,17 @@ public final class Entry extends XposedModule {
                 }
             }
             if (!TextUtils.equals(before.mobileText, text)) changed.append(" text");
+            if (before.iconMobileRowStyle != mobileRowStyle
+                || before.iconCellularTypeOrder != cellularTypeOrder
+                || before.iconTypeSizePercent != typeSizePercent
+                || before.iconTypeWeight != typeWeight
+                || before.iconNonDefaultSimVisibility != nonDefaultSim
+                || before.ccBatteryPercentStyle != ccBatteryStyle
+                || !TextUtils.equals(before.ccCarrierBadgeOne, badgeOne)
+                || !TextUtils.equals(before.ccCarrierBadgeTwo, badgeTwo)
+                || !TextUtils.equals(before.ccIconRowOverrides, rowOverrides)) {
+                changed.append(" icon");
+            }
             Log.i(Hooks.TAG, "Live settings updated: " + boundPackage + " [" + changed + "]");
             main.post(() -> {
                 for (Runnable listener : listeners) {
@@ -258,6 +354,15 @@ public final class Entry extends XposedModule {
             String text = snapshot.mobileText;
             return TextUtils.isEmpty(text) ? null : text;
         }
+        public static int iconMobileRowStyle() { return snapshot.iconMobileRowStyle; }
+        public static int iconCellularTypeOrder() { return snapshot.iconCellularTypeOrder; }
+        public static int iconTypeSizePercent() { return snapshot.iconTypeSizePercent; }
+        public static int iconTypeWeight() { return snapshot.iconTypeWeight; }
+        public static int iconNonDefaultSimVisibility() { return snapshot.iconNonDefaultSimVisibility; }
+        public static int ccBatteryPercentStyle() { return snapshot.ccBatteryPercentStyle; }
+        public static String ccCarrierBadgeOne() { return snapshot.ccCarrierBadgeOne; }
+        public static String ccCarrierBadgeTwo() { return snapshot.ccCarrierBadgeTwo; }
+        public static String ccIconRowOverrides() { return snapshot.ccIconRowOverrides; }
         public static boolean enabled(int index) {
             return index >= 0 && index < KEYS.length && snapshot.flags[index];
         }

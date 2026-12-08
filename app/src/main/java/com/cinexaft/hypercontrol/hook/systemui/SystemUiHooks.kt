@@ -25,6 +25,7 @@ object SystemUiHooks {
         installFeature("super island") { SuperIslandHook.install(loader) }
         installFeature("persistent lockscreen notifications") { LockscreenNotificationHook.install(loader) }
         installFeature("mobile type text") { MobileTextHook.install(loader) }
+        installFeature("icon tuner") { com.cinexaft.hypercontrol.hook.systemui.icon.IconTunerHooks.install(loader) }
     }
 
     private inline fun installFeature(feature: String, block: () -> Unit) {
