@@ -67,6 +67,15 @@ object SlotMaskHook {
     private const val VISIBLE_STATE_ICON = 0
     private const val VISIBLE_STATE_HIDDEN = 2
     private const val IN_ISLAND_STATE_NONE = 20
+    private const val CLIP_OWNER_TWO_LINE = 1
+    private const val CLIP_OWNER_CELLULAR_TYPE = 2
+    private const val MIN_CARRIER_ROW_DP = 96f
+
+    private class ClipState(
+        val clipChildren: Boolean,
+        val clipToPadding: Boolean,
+        var owners: Int,
+    )
 
     private data class ManagerState(
         var pristine: List<String>,
@@ -117,7 +126,7 @@ object SlotMaskHook {
     private val pristineLists = IdentityHashMap<Any, List<String>>()
     private val containerStates = WeakHashMap<ViewGroup, ContainerState>()
     private val carrierMasks = WeakHashMap<ViewGroup, CarrierMask>()
-    private val clipStates = WeakHashMap<ViewGroup, Pair<Boolean, Boolean>>()
+    private val clipStates = WeakHashMap<ViewGroup, ClipState>()
     private val rowLayoutOwners = WeakHashMap<ViewGroup, Boolean>()
     private val maskedViews = WeakHashMap<View, Boolean>()
     private val lastRestoredOverflow = WeakHashMap<ViewGroup, Set<String>>()
@@ -161,7 +170,7 @@ object SlotMaskHook {
 
     fun install(loader: ClassLoader) {
         snapshot = IconTunerSnapshot.current()
-        cachedNonDefaultSubIds = computeNonDefaultSubIds(MobileSignalHub.current)
+        cachedNonDefaultSubIds = MobileSignalHub.current.nonDefaultHiddenIds()
         updateMaskFastFlags()
 
         registerHostLists(loader)
@@ -171,11 +180,11 @@ object SlotMaskHook {
         hookStatusIconContainer(loader)
 
         MobileSignalHub.subscribe { state ->
-            val nextNonDefault = computeNonDefaultSubIds(state)
+            val nextNonDefault = state.nonDefaultHiddenIds()
             if (nextNonDefault == cachedNonDefaultSubIds) return@subscribe
             cachedNonDefaultSubIds = nextNonDefault
             IconReflect.runOnMain {
-                if (snapshot.nonDefaultSimVisibility != SimVisibilityPolicy.DEFAULT || hasMaskedViews) {
+                if (snapshot.hideNonDefaultSimInStatusBar || hasMaskedViews) {
                     refreshMobileVisibilityOnMain()
                 }
             }
@@ -184,14 +193,17 @@ object SlotMaskHook {
 
     fun onConfigChanged(prev: IconTunerSnapshot, next: IconTunerSnapshot) {
         snapshot = next
-        cachedNonDefaultSubIds = computeNonDefaultSubIds(MobileSignalHub.current)
+        cachedNonDefaultSubIds = MobileSignalHub.current.nonDefaultHiddenIds()
         IconReflect.runOnMain {
             updateMaskFastFlags()
             if (prev.twoLineEnabled != next.twoLineEnabled) {
                 republishIconLists()
             }
-            if (!next.twoLineEnabled && next.effectiveTypeOrder == IconTunerSnapshot.TYPE_ORDER_DEFAULT) {
-                restoreAllClipping()
+            if (prev.twoLineEnabled && !next.twoLineEnabled) {
+                restoreClipping(CLIP_OWNER_TWO_LINE)
+            }
+            if (prev.cellularTypeSingle && !next.cellularTypeSingle) {
+                restoreClipping(CLIP_OWNER_CELLULAR_TYPE)
             }
             refreshContainersOnMain()
         }
@@ -243,10 +255,19 @@ object SlotMaskHook {
         }
     }
 
-    fun disableClipping(container: ViewGroup) {
-        clipStates.putIfAbsent(container, container.clipChildren to container.clipToPadding)
+    private fun disableClipping(container: ViewGroup, owner: Int) {
+        val existing = clipStates[container]
+        if (existing == null) {
+            clipStates[container] = ClipState(container.clipChildren, container.clipToPadding, owner)
+        } else {
+            existing.owners = existing.owners or owner
+        }
         container.clipChildren = false
         container.clipToPadding = false
+    }
+
+    private fun disableClippingForCellularType(container: ViewGroup) {
+        disableClipping(container, CLIP_OWNER_CELLULAR_TYPE)
     }
 
     // region IconManager policy
@@ -452,35 +473,22 @@ object SlotMaskHook {
 
     private fun mobileRowMasked(view: View): Boolean {
         if (mobileViewClass?.isInstance(view) != true) return false
-        val mode = snapshot.nonDefaultSimVisibility
-        if (mode == SimVisibilityPolicy.DEFAULT) return false
+        if (!snapshot.hideNonDefaultSimInStatusBar) return false
         val container = view.parent as? ViewGroup ?: return false
-        if (!hidesNonDefaultSimOnContainer(container, mode)) return false
+        if (!isStatusBarSurface(container)) return false
         val subId = IconReflect.getField(view, "subId") as? Int ?: return false
         return subId in cachedNonDefaultSubIds
     }
 
-    private fun hidesNonDefaultSimOnContainer(container: ViewGroup, mode: Int): Boolean = when (mode) {
-        SimVisibilityPolicy.STATUS_BAR_ONLY -> {
-            val layoutFrom = readLayoutFrom(container)
-            layoutFrom == LAYOUT_FROM_STATUS_BAR ||
-                layoutFrom == LAYOUT_FROM_KEYGUARD ||
-                layoutFrom == LAYOUT_FROM_CC_COLLAPSED
-        }
-        SimVisibilityPolicy.ALL -> true
-        else -> false
-    }
-
-    private fun computeNonDefaultSubIds(state: MobileSignalState): Set<Int> {
-        if (state.airplaneMode || state.subscriptionOrder.size <= 1) return emptySet()
-        val active = state.activeDataSubId
-        if (active !in state.subscriptionOrder) return emptySet()
-        return state.subscriptionOrder.filterTo(LinkedHashSet()) { it != active }
+    private fun isStatusBarSurface(container: ViewGroup): Boolean {
+        val layoutFrom = readLayoutFrom(container)
+        return layoutFrom == LAYOUT_FROM_STATUS_BAR ||
+            layoutFrom == LAYOUT_FROM_KEYGUARD ||
+            layoutFrom == LAYOUT_FROM_CC_COLLAPSED
     }
 
     private fun updateMaskFastFlags() {
-        anyViewMaskActive = snapshot.nonDefaultSimVisibility != SimVisibilityPolicy.DEFAULT ||
-            carrierMasks.isNotEmpty()
+        anyViewMaskActive = snapshot.hideNonDefaultSimInStatusBar || carrierMasks.isNotEmpty()
     }
 
     private fun updateMaskedViewTracking(view: View, masked: Boolean) {
@@ -590,12 +598,17 @@ object SlotMaskHook {
         }
     }
 
-    private fun restoreAllClipping() {
-        for ((group, flags) in clipStates) {
-            if (!group.clipChildren) group.clipChildren = flags.first
-            if (!group.clipToPadding) group.clipToPadding = flags.second
+    private fun restoreClipping(owner: Int) {
+        val iterator = clipStates.entries.iterator()
+        while (iterator.hasNext()) {
+            val (group, state) = iterator.next()
+            state.owners = state.owners and owner.inv()
+            if (state.owners == 0) {
+                if (!group.clipChildren) group.clipChildren = state.clipChildren
+                if (!group.clipToPadding) group.clipToPadding = state.clipToPadding
+                iterator.remove()
+            }
         }
-        clipStates.clear()
     }
 
     // endregion
@@ -657,7 +670,7 @@ object SlotMaskHook {
                         if (active?.isEmpty() == true) activeHostLayouts.remove()
                     }
                 }
-                CellularTypeHook.onContainerLayout(container, ::disableClipping)
+                CellularTypeHook.onContainerLayout(container, ::disableClippingForCellularType)
                 result
             }
         }
@@ -797,7 +810,6 @@ object SlotMaskHook {
             if (view.parent === container) nativeStates[view] = state
         }
 
-        val overrides = snapshot.ccIconRowOverrides
         val items = ArrayList<TwoRowItem>()
         val children = HashMap<Int, Pair<View, Any>>()
         for (index in 0 until container.childCount) {
@@ -811,38 +823,66 @@ object SlotMaskHook {
                 continue
             }
             if (invokeCachedBoolean(removeFlagCache, view, "getRemoveFlag") == true) continue
+            // All controllable status icons sit on row 2 when two-line carrier is enabled.
             items += TwoRowItem(
                 index = index,
                 width = occupiedWidth(view),
                 height = view.height,
-                upper = IconSlotPolicy.isTwoLineUpperSlot(slot, overrides),
             )
             children[index] = view to state
         }
 
-        val layoutResult = TwoRowIconLayout.positions(items, anchors, spacing, rtl)
-        disableClipping(container)
+        val lowerLimitX = computeLowerRowLimitX(container, anchors, spacing, rtl)
+        val layoutResult = TwoRowIconLayout.positions(items, anchors, spacing, rtl, lowerLimitX)
+        disableClipping(container, CLIP_OWNER_TWO_LINE)
         var parent = container.parent as? ViewGroup
         while (parent != null) {
-            disableClipping(parent)
+            disableClipping(parent, CLIP_OWNER_TWO_LINE)
             if (parent.javaClass.name == CONTROL_CENTER_ROW_CLASS) break
             parent = parent.parent as? ViewGroup
         }
 
+        for (overflowIndex in layoutResult.overflowIndices) {
+            val (_, state) = children.getValue(overflowIndex)
+            access.visibleState.setInt(state, VISIBLE_STATE_HIDDEN)
+            access.hiddenBySpace.setBoolean(state, true)
+        }
         for (placement in layoutResult.placements) {
             val (view, state) = children.getValue(placement.index)
             access.translationX.setFloat(state, placement.left)
             access.layoutTranslationX.setFloat(state, placement.left)
             view.layout(view.left, placement.top, view.right, placement.bottom)
         }
-        publishCarrierRowSlack(container, layoutResult, anchors, spacing)
+        publishCarrierRowSlack(container, layoutResult)
+    }
+
+    private fun computeLowerRowLimitX(
+        container: ViewGroup,
+        anchors: TwoRowAnchors,
+        spacing: Float,
+        rtl: Boolean,
+    ): Float {
+        val carrier = controlCenterCarrier(container)?.first
+        val carrierParent = carrier?.parent as? ViewGroup
+        val offset = if (carrierParent != null) leftWithin(container, carrierParent) else null
+        if (carrier == null || offset == null || carrier.width <= 0) {
+            return if (rtl) container.width.toFloat() else 0f
+        }
+        return if (rtl) {
+            val carrierLeft = (carrier.left - offset).toFloat()
+            if (carrierLeft > anchors.lowerRightX) carrierLeft - spacing else container.width.toFloat()
+        } else {
+            val minCarrierWidth = minOf(
+                carrier.width,
+                (MIN_CARRIER_ROW_DP * container.resources.displayMetrics.density).roundToInt(),
+            ).coerceAtLeast(0)
+            (carrier.left - offset + minCarrierWidth + spacing).toFloat()
+        }
     }
 
     private fun publishCarrierRowSlack(
         container: ViewGroup,
         layoutResult: TwoRowLayoutResult,
-        anchors: TwoRowAnchors,
-        spacing: Float,
     ) {
         val (carrier, realRow) = controlCenterCarrier(container) ?: return
         if (!realRow) return
@@ -855,14 +895,9 @@ object SlotMaskHook {
             CarrierTwoLineHook.updateRowSlack(carrier, 0, 0)
             return
         }
-        fun slack(upper: Boolean): Int {
-            val lineLeft = layoutResult.placements
-                .filter { it.upper == upper }
-                .minOfOrNull { it.left }
-                ?: if (upper) anchors.upperRightX else anchors.lowerRightX
-            return (offset + lineLeft - spacing - carrier.right).toInt().coerceAtLeast(0)
-        }
-        CarrierTwoLineHook.updateRowSlack(carrier, slack(upper = true), slack(upper = false))
+        val upperSlack = (offset + layoutResult.upperLeftX - carrier.right).toInt()
+        val lowerSlack = (offset + layoutResult.lowerLeftX - carrier.right).toInt()
+        CarrierTwoLineHook.updateRowSlack(carrier, upperSlack, lowerSlack)
     }
 
     private fun clearCarrierRowSlack(container: ViewGroup) {

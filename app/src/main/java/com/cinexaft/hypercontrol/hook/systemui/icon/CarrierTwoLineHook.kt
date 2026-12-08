@@ -143,14 +143,11 @@ object CarrierTwoLineHook {
 
     fun onConfigChanged(prev: IconTunerSnapshot, next: IconTunerSnapshot) {
         val relevant = prev.twoLineEnabled != next.twoLineEnabled ||
-            prev.dataFirst != next.dataFirst ||
             prev.cellularTypeSingle != next.cellularTypeSingle ||
             prev.hideMobileTypeOnWifi != next.hideMobileTypeOnWifi ||
-            prev.nonDefaultSimVisibility != next.nonDefaultSimVisibility ||
             prev.ccCarrierShowBadge != next.ccCarrierShowBadge ||
             prev.ccCarrierBadgeOne != next.ccCarrierBadgeOne ||
             prev.ccCarrierBadgeTwo != next.ccCarrierBadgeTwo ||
-            prev.ccCarrierShowNonDataType != next.ccCarrierShowNonDataType ||
             prev.small5Ga != next.small5Ga ||
             prev.typography != next.typography
         if (!relevant) return
@@ -201,11 +198,9 @@ object CarrierTwoLineHook {
 
     fun updateRowSlack(carrier: View, upperSlack: Int, lowerSlack: Int) {
         val block = blocks[carrier]?.takeIf { IconTunerSnapshot.current().twoLineEnabled && it.compact } ?: return
-        val first = upperSlack.coerceAtLeast(0)
-        val second = lowerSlack.coerceAtLeast(0)
-        if (block.rowSlack[0] == first && block.rowSlack[1] == second) return
-        block.rowSlack[0] = first
-        block.rowSlack[1] = second
+        if (block.rowSlack[0] == upperSlack && block.rowSlack[1] == lowerSlack) return
+        block.rowSlack[0] = upperSlack
+        block.rowSlack[1] = lowerSlack
         val layout = block.layout ?: return
         layout.post {
             if (blocks[layout] === block && block.compact) {
@@ -426,14 +421,9 @@ object CarrierTwoLineHook {
                     val parts = rowIndex[row]?.get() ?: return@guarded
                     val carrierText = parts.carrierText ?: return@guarded
                     parts.nativeCarrierText = carrierText.text
-                    val snapshot = IconTunerSnapshot.current()
                     val mobile = MobileSignalHub.current
-                    val hidden = hiddenCarrierSlots(snapshot, mobile)
-                    if (parts.slot in hidden && !mobile.airplaneMode) {
-                        parts.row?.visibility = View.GONE
-                    }
                     carrierText.visibility =
-                        if (parts.slot in hidden || mobile.airplaneMode || carrierText.text.isNullOrBlank()) View.GONE else View.VISIBLE
+                        if (mobile.airplaneMode || carrierText.text.isNullOrBlank()) View.GONE else View.VISIBLE
                     scheduleRender()
                 }
                 result
@@ -717,7 +707,7 @@ object CarrierTwoLineHook {
                 }
                 updateRowGeometry(current)
                 current.layout?.let { ControlCenterHeaderHook.updateCarrierLayout(it, true) }
-                syncMask(current, snapshot)
+                syncMask(current)
             }
             true
         }
@@ -780,7 +770,6 @@ object CarrierTwoLineHook {
         (IconReflect.getField(layout, "lastMaxWidth") as? IntArray)?.fill(0)
 
         val mobile = MobileSignalHub.current
-        val hidden = hiddenCarrierSlots(snapshot, mobile)
         val badges = badgeTexts(snapshot)
         for (parts in block.rows) {
             val row = parts.row ?: continue
@@ -802,10 +791,8 @@ object CarrierTwoLineHook {
             carrierText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             carrierText.includeFontPadding = false
             carrierText.ellipsize = TextUtils.TruncateAt.END
-            val isHidden = parts.slot in hidden && !mobile.airplaneMode
-            if (isHidden) row.visibility = View.GONE
             carrierText.visibility =
-                if (isHidden || mobile.airplaneMode || carrierText.text.isNullOrBlank()) View.GONE else View.VISIBLE
+                if (mobile.airplaneMode || carrierText.text.isNullOrBlank()) View.GONE else View.VISIBLE
 
             parts.signal?.layoutParams = LinearLayout.LayoutParams(icon, icon).apply {
                 marginEnd = gap
@@ -906,13 +893,13 @@ object CarrierTwoLineHook {
         val rowWidths = visibleRows.mapIndexed { line, parts ->
             val row = parts.row!!
             val carrierText = parts.carrierText!!
-            val slack = if (ltr && visibleRows.size == 2) block.rowSlack[line].coerceAtLeast(0) else 0
+            val slack = if (ltr && visibleRows.size == 2) block.rowSlack[line].coerceAtLeast(-width) else 0
             val rowParams = row.layoutParams as? LinearLayout.LayoutParams
             if (rowParams != null && rowParams.marginEnd != -slack) {
                 rowParams.marginEnd = -slack
                 row.layoutParams = rowParams
             }
-            val rowWidth = width + slack
+            val rowWidth = (width + slack).coerceAtLeast(0)
             var fixed = 0
             for (view in listOfNotNull(parts.signal, parts.networkSlot)) {
                 if (view.visibility != View.GONE) {
@@ -976,10 +963,8 @@ object CarrierTwoLineHook {
     private fun internalGeometry(carrier: View): InternalGeometry? {
         val layout = carrier as? ViewGroup ?: return null
         val block = blocks[layout]?.takeIf { it.compact } ?: return null
-        val snapshot = IconTunerSnapshot.current()
         val mobile = MobileSignalHub.current
-        val hidden = hiddenCarrierSlots(snapshot, mobile)
-        val rowCount = visibleRowCount(mobile, hidden)
+        val rowCount = if (mobile.airplaneMode) 1 else mobile.subscriptionOrder.size
         val inputs = block.geometryInputs
         inputs.begin()
         inputs.add(iconHeightPx(layout.context))
@@ -987,7 +972,6 @@ object CarrierTwoLineHook {
         inputs.add(layout.paddingTop)
         inputs.add(layout.paddingBottom)
         inputs.add(rowCount)
-        inputs.add(hidden.fold(0) { mask, slot -> mask or (1 shl slot) })
         for (parts in block.rows) {
             val row = parts.row
             inputs.add(if (row?.visibility == View.VISIBLE) 1 else 0)
@@ -995,9 +979,7 @@ object CarrierTwoLineHook {
             inputs.add((parts.networkSlot?.layoutParams?.height ?: 0).coerceAtLeast(0))
         }
         if (block.geometry == null || inputs.changed) {
-            val visible = block.rows.filter {
-                (mobile.airplaneMode || it.slot !in hidden) && it.row?.visibility == View.VISIBLE
-            }
+            val visible = block.rows.filter { it.row?.visibility == View.VISIBLE }
             val measured = visible.map { it.row?.measuredHeight ?: 0 }
             val rowHeight = maxOf(
                 inputs[0],
@@ -1114,16 +1096,12 @@ object CarrierTwoLineHook {
         val wifiDefault = network.wifiDefault
         val wifiLevel = network.wifiLevel.takeIf { wifiDefault }
         val slotIndices = mobile.subscriptionOrder.associateWith(::slotOf)
-        val hiddenSubs = hiddenSimIds(snapshot, mobile)
-        val hiddenSlots = hiddenCarrierSlots(snapshot, mobile)
 
         val models = resolveModels(
             mobile = mobile,
             wifiLevel = wifiLevel,
             wifiDefault = wifiDefault,
             snapshot = snapshot,
-            hiddenSimIds = hiddenSubs,
-            hiddenCarrierSlots = hiddenSlots,
             slotOf = { slotIndices[it] ?: INVALID_SLOT },
         )
         rowOrder = models.map { it.slot }
@@ -1134,7 +1112,7 @@ object CarrierTwoLineHook {
             if (block.compact) {
                 syncNativeSignals(block) { parts -> models.firstOrNull { it.slot == parts.slot } }
                 for (parts in block.rows) {
-                    renderRow(parts, models, snapshot, mobile, hiddenSlots, block.nativeWifi)
+                    renderRow(parts, models, snapshot, mobile, block.nativeWifi)
                 }
                 updateRowGeometry(block)
                 ControlCenterHeaderHook.updateCarrierLayout(layout, true)
@@ -1149,7 +1127,6 @@ object CarrierTwoLineHook {
         models: List<CarrierRowModel>,
         snapshot: IconTunerSnapshot,
         mobile: MobileSignalState,
-        hiddenSlots: Set<Int>,
         blockNativeWifi: CarrierNativeGlyph?,
     ) {
         val row = parts.row ?: return
@@ -1161,8 +1138,7 @@ object CarrierTwoLineHook {
         val wifi = parts.wifi ?: return
         val type = parts.type ?: return
 
-        val hidden = !mobile.airplaneMode && parts.slot in hiddenSlots
-        val model = models.firstOrNull { it.slot == parts.slot && it.visible }?.takeUnless { hidden }
+        val model = models.firstOrNull { it.slot == parts.slot && it.visible }
         parts.model = model
 
         val controller = IconReflect.getField(row, "carrierTextController")
@@ -1174,7 +1150,7 @@ object CarrierTwoLineHook {
             carrierText.text = name
         }
         carrierText.visibility =
-            if (hidden || mobile.airplaneMode || carrierText.text.isNullOrBlank()) View.GONE else View.VISIBLE
+            if (mobile.airplaneMode || carrierText.text.isNullOrBlank()) View.GONE else View.VISIBLE
         airplaneText.visibility = if (model?.airplane == true) View.VISIBLE else View.GONE
         badge.visibility =
             if (mobile.airplaneMode || !snapshot.ccCarrierShowBadge || model == null) View.GONE else View.VISIBLE
@@ -1182,7 +1158,7 @@ object CarrierTwoLineHook {
         val tint = syncTint(parts)
         if (model == null) {
             row.visibility =
-                if (hidden || mobile.airplaneMode || models.any { it.visible }) View.GONE else parts.rowState.visibility
+                if (mobile.airplaneMode || models.any { it.visible }) View.GONE else parts.rowState.visibility
             signal.setImageDrawable(null)
             signal.visibility = View.GONE
             networkSlot.visibility = View.GONE
@@ -1447,7 +1423,7 @@ object CarrierTwoLineHook {
         }
     }
 
-    private fun syncMask(block: CarrierBlock, snapshot: IconTunerSnapshot) {
+    private fun syncMask(block: CarrierBlock) {
         val layout = block.layout
         if (!block.compact || layout == null || !layout.isAttachedToWindow || !layout.isShown) {
             releaseMask(block)
@@ -1462,8 +1438,7 @@ object CarrierTwoLineHook {
 
         val mobile = MobileSignalHub.current
         val network = NetworkHub.current
-        val hiddenSubs = hiddenSimIds(snapshot, mobile)
-        val allowed = mobile.subscriptionOrder.filterNot { it in hiddenSubs }
+        val allowed = mobile.subscriptionOrder
         val allowedRows = block.rows.filter { it.model?.subId in allowed }
         val cellular = replacesStatusSignal(allowedRows.mapNotNull { it.model }, allowed) &&
             allowedRows.all {
@@ -1476,10 +1451,9 @@ object CarrierTwoLineHook {
             w != null && w.visibility == View.VISIBLE && w.width > 0 &&
                 it.nativeWifi != null && it.nativeWifi === block.nativeWifi
         }
-        val hideCellular = hiddenSubs.isNotEmpty() && allowed.isEmpty()
         val maskWifi = wifiReplacement || (!network.wifiDefault && cellular)
         val mask = CarrierMask(
-            hideMobile = hideCellular || cellular,
+            hideMobile = cellular,
             hideWifi = maskWifi,
             hideAirplane = false,
         )
@@ -1572,32 +1546,11 @@ object CarrierTwoLineHook {
         return ownsLayout(parent)
     }
 
-    private fun hiddenSimIds(snapshot: IconTunerSnapshot, mobile: MobileSignalState): Set<Int> {
-        if (!SimVisibilityPolicy.hides(snapshot.nonDefaultSimVisibility, IconSurface.CONTROL_CENTER)) {
-            return emptySet()
-        }
-        return mobile.nonDefaultHiddenIds()
-    }
-
-    private fun hiddenCarrierSlots(snapshot: IconTunerSnapshot, mobile: MobileSignalState): Set<Int> {
-        val hiddenSubs = hiddenSimIds(snapshot, mobile)
-        if (hiddenSubs.isEmpty()) return emptySet()
-        return hiddenSubs.mapNotNullTo(LinkedHashSet()) { subId ->
-            slotOf(subId).takeIf { it in 0 until ROW_COUNT }
-        }
-    }
-
-    private fun visibleRowCount(mobile: MobileSignalState, hiddenSlots: Set<Int>): Int =
-        if (mobile.airplaneMode) 1
-        else mobile.subscriptionOrder.count { slotOf(it) !in hiddenSlots }
-
     private fun resolveModels(
         mobile: MobileSignalState,
         wifiLevel: Int?,
         wifiDefault: Boolean,
         snapshot: IconTunerSnapshot,
-        hiddenSimIds: Set<Int>,
-        hiddenCarrierSlots: Set<Int>,
         slotOf: (Int) -> Int,
     ): List<CarrierRowModel> {
         val rows = (0 until ROW_COUNT).map { slot ->
@@ -1608,12 +1561,11 @@ object CarrierTwoLineHook {
                     wifiLevel = wifiLevel?.coerceIn(0, 4)?.takeIf { slot == 0 },
                 )
             }
-            if (slot in hiddenCarrierSlots) return@map CarrierRowModel(slot = slot)
             val subId = mobile.subscriptionOrder.firstOrNull { candidate ->
                 slotOf(candidate) == slot
             } ?: return@map CarrierRowModel(slot = slot)
 
-            val sim = mobile.sims[subId].takeUnless { subId in hiddenSimIds }
+            val sim = mobile.sims[subId]
             val hasSignal = sim != null && !sim.nonTerrestrial && (sim.inService || sim.signalIconId != 0)
             val activeDataSim = mobile.sims[mobile.activeDataSubId]
             val rawType = sim
@@ -1625,7 +1577,6 @@ object CarrierTwoLineHook {
                 ?.showName
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() && it.length <= 8 && it.none(Char::isISOControl) }
-                ?.takeIf { subId == mobile.activeDataSubId || snapshot.ccCarrierShowNonDataType }
             val rowWifi = wifiLevel?.coerceIn(0, 4)?.takeIf { subId == mobile.activeDataSubId && wifiDefault }
             CarrierRowModel(
                 slot = slot,
@@ -1634,10 +1585,11 @@ object CarrierTwoLineHook {
                 typeText = rawType,
                 wifiLevel = rowWifi,
                 typeSuppressed = rawType != null && wifiDefault &&
-                    (snapshot.hideMobileTypeOnWifi || !snapshot.cellularTypeSingle),
+                    (snapshot.hideMobileTypeOnWifi ||
+                        (!snapshot.cellularTypeSingle && subId == mobile.activeDataSubId)),
             )
         }
-        return if (snapshot.dataFirst && !mobile.airplaneMode) {
+        return if (!mobile.airplaneMode) {
             rows.sortedBy { if (it.subId == mobile.activeDataSubId) -1 else it.slot }
         } else {
             rows
@@ -1949,7 +1901,7 @@ object CarrierTwoLineHook {
         val rowSlack = IntArray(2)
         var compact = false
         var geometry: InternalGeometry? = null
-        val geometryInputs = CarrierLayoutInputs(6 + rows.size * 3)
+        val geometryInputs = CarrierLayoutInputs(5 + rows.size * 3)
         val presentationInputs = CarrierLayoutInputs(6 + rows.size * 9)
         var presentationValid = false
         var observerRef: WeakReference<ViewTreeObserver>? = null

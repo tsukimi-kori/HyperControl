@@ -29,7 +29,7 @@ import kotlin.math.ceil
 
 /**
  * Unconditional SystemUI hooks for cellular network-type display:
- * separate single-SIM type flag, type ordering, small 5GA suffix, and custom typography.
+ * separate single-SIM type flag (always rightmost, weight 475) and small 5GA suffix.
  */
 object CellularTypeHook {
     private const val POLICY_CLASS = "com.android.systemui.MiuiOperatorCustomizedPolicy"
@@ -97,10 +97,9 @@ object CellularTypeHook {
 
     fun onConfigChanged(prev: IconTunerSnapshot, next: IconTunerSnapshot) {
         val singleChanged = prev.cellularTypeSingle != next.cellularTypeSingle
-        val orderChanged = prev.effectiveTypeOrder != next.effectiveTypeOrder
         val small5GaChanged = prev.small5Ga != next.small5Ga
         val typographyChanged = prev.typography != next.typography
-        if (!singleChanged && !orderChanged && !small5GaChanged && !typographyChanged) return
+        if (!singleChanged && !small5GaChanged && !typographyChanged) return
 
         if (small5GaChanged || typographyChanged) {
             MobileTypeRenderer.clearCache()
@@ -109,9 +108,7 @@ object CellularTypeHook {
         IconReflect.runOnMain {
             if (singleChanged) {
                 refreshOperatorConfig()
-            }
-            if (orderChanged) {
-                refreshTypeOrder(next.effectiveTypeOrder)
+                refreshTypeOrder(next.cellularTypeSingle)
             }
             if (typographyChanged) {
                 refreshTypography(next.typography)
@@ -127,12 +124,11 @@ object CellularTypeHook {
     fun onContainerLayout(container: ViewGroup, disableClipping: (ViewGroup) -> Unit) {
         trackedContainers[container] = true
         lastDisableClipping = disableClipping
-        val mode = IconTunerSnapshot.current().effectiveTypeOrder
-        if (mode != IconTunerSnapshot.TYPE_ORDER_RIGHT && mode != IconTunerSnapshot.TYPE_ORDER_LEFT) {
+        if (!IconTunerSnapshot.current().cellularTypeSingle) {
             return
         }
         try {
-            typeOrder.onContainerLayout(container, mode, disableClipping)
+            typeOrder.onContainerLayout(container, disableClipping)
         } catch (error: Throwable) {
             Log.w(IconReflect.TAG, "Separate type container layout failed", error)
         }
@@ -459,8 +455,8 @@ object CellularTypeHook {
                 val root = chain.getArg(0) as? ViewGroup ?: return@Hooker result
                 boundMobileViews[root] = true
                 val snapshot = IconTunerSnapshot.current()
-                if (snapshot.effectiveTypeOrder != IconTunerSnapshot.TYPE_ORDER_DEFAULT) {
-                    applyTypeOrder(root, snapshot.effectiveTypeOrder)
+                if (snapshot.cellularTypeSingle) {
+                    applyTypeOrder(root)
                 }
                 recoverBoundViews(root, snapshot.typography, snapshot.small5Ga)
                 result
@@ -608,28 +604,26 @@ object CellularTypeHook {
 
     // ---- Type order helpers ----
 
-    private fun applyTypeOrder(root: ViewGroup, mode: Int) {
+    private fun applyTypeOrder(root: ViewGroup) {
         if (root.javaClass.name != MOBILE_VIEW_CLASS) return
         try {
             val signal = findViewByName(root, "mobile_signal_container") ?: return
             val text = findViewByName(root, "mobile_type_single") as? TextView ?: return
-            typeOrder.bind(root, signal, text, mode)
+            typeOrder.bind(root, signal, text)
         } catch (error: Throwable) {
             Log.w(IconReflect.TAG, "Separate type order update failed", error)
         }
     }
 
-    private fun refreshTypeOrder(mode: Int) {
+    private fun refreshTypeOrder(enabled: Boolean) {
         typeOrder.retire()
-        if (mode != IconTunerSnapshot.TYPE_ORDER_DEFAULT) {
-            boundMobileViews.keys.toList().forEach { root -> applyTypeOrder(root, mode) }
+        if (enabled) {
+            boundMobileViews.keys.toList().forEach(::applyTypeOrder)
             val disableClipping = lastDisableClipping
-            if (disableClipping != null &&
-                (mode == IconTunerSnapshot.TYPE_ORDER_RIGHT || mode == IconTunerSnapshot.TYPE_ORDER_LEFT)
-            ) {
+            if (disableClipping != null) {
                 trackedContainers.keys.toList().forEach { container ->
                     try {
-                        typeOrder.onContainerLayout(container, mode, disableClipping)
+                        typeOrder.onContainerLayout(container, disableClipping)
                     } catch (error: Throwable) {
                         Log.w(IconReflect.TAG, "Separate type container refresh failed", error)
                     }
@@ -675,29 +669,24 @@ object CellularTypeHook {
         return false
     }
 
-    /** Port of HyperTweak's NativeSeparateTypeOrder with clean restore on mode change or disable. */
+    /** Places separate single-SIM network type text on the rightmost edge, with clean restore on disable. */
     private class SeparateTypeOrderController {
         private val labels = WeakHashMap<View, WeakReference<TextView>>()
         private val originalIndices = WeakHashMap<TextView, Int>()
         private val groups = IdentityHashMap<ViewGroup, Group>()
 
-        fun bind(root: ViewGroup, signal: View, text: TextView, mode: Int) {
+        fun bind(root: ViewGroup, signal: View, text: TextView) {
             val row = signal.parent as? LinearLayout ?: return
             if (text.parent !== row || row.parent !== root || row.orientation != LinearLayout.HORIZONTAL) return
             val index = row.indexOfChild(text)
             if (index < 0) return
-            val original = originalIndices.getOrPut(text) { index }
-            val signalIndex = row.indexOfChild(signal)
-            if (mode == IconTunerSnapshot.TYPE_ORDER_SWAP) {
-                if (index == original) move(row, text, signalIndex)
-                return
-            }
+            originalIndices.putIfAbsent(text, index)
             labels[root] = WeakReference(text)
             // Reserve the measured box at the end of each row; the group redistributes translations.
             move(row, text, row.childCount - 1)
         }
 
-        fun onContainerLayout(container: ViewGroup, mode: Int, disableClipping: (ViewGroup) -> Unit) {
+        fun onContainerLayout(container: ViewGroup, disableClipping: (ViewGroup) -> Unit) {
             if (labels.isEmpty()) return
             val rows = buildList {
                 for (index in 0 until container.childCount) {
@@ -711,13 +700,7 @@ object CellularTypeHook {
                 groups.remove(container)?.close()
                 return
             }
-            val existing = groups[container]
-            val group = if (existing != null && existing.mode == mode) {
-                existing
-            } else {
-                existing?.close()
-                Group(container, mode, disableClipping).also { groups[container] = it }
-            }
+            val group = groups.getOrPut(container) { Group(container, disableClipping) }
             group.update(rows)
         }
 
@@ -753,7 +736,6 @@ object CellularTypeHook {
 
         private inner class Group(
             private val container: ViewGroup,
-            val mode: Int,
             private val disableClipping: (ViewGroup) -> Unit,
         ) : ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
             private val observer = container.viewTreeObserver
@@ -808,7 +790,7 @@ object CellularTypeHook {
                 visible.sortBy { it.edge }
                 val groupEnd = visible.last().edge
                 val groupStart = visible.first().let { it.edge - it.content.width }
-                val atEnd = (mode == IconTunerSnapshot.TYPE_ORDER_RIGHT) != rtl
+                val atEnd = !rtl
                 var precedingTypeWidth = 0
                 for (row in visible) {
                     val remainingTypeWidth = totalTypeWidth - precedingTypeWidth - row.typeWidth

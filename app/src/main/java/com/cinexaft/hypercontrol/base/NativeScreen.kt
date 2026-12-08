@@ -46,15 +46,9 @@ class NativeScreen : SettingsPreferenceFragment() {
                 if (preference is PreferenceGroup) refresh(preference)
                 if (preference is MobileTextPreference) preference.refresh()
                 if (preference is LivePreference) preference.refresh()
-                val deps = preference.extras.getStringArray(LIVE_DEPENDS_ON)
-                val setting = preference.extras.getString(LIVE_SETTING)
-                if (setting == null) {
-                    if (deps != null && preference !is LivePreference) {
-                        preference.isEnabled = dependenciesOk(deps)
-                    }
-                    continue
-                }
+                val setting = preference.extras.getString(LIVE_SETTING) ?: continue
                 if (preference !is SwitchPreference) continue
+                val deps = preference.extras.getStringArray(LIVE_DEPENDS_ON)
                 try {
                     preference.isChecked = Settings.Global.getInt(resolver, setting, 0) == 1
                     preference.isEnabled = dependenciesOk(deps)
@@ -273,10 +267,9 @@ class NativeScreen : SettingsPreferenceFragment() {
         const val ADS = "hc.ad_service_settings"
         const val DEBUG = "hc.debug_settings"
         const val ICON_TUNER = "hc.icon_tuner"
-        const val CC_ICON_ROWS = "hc.cc_icon_rows"
         private class Route(val target: String, val content: (Page) -> Unit, val titleRes: Int = 0) {
             val shortcut get() = target == EXTENDED || target == ADS || target == DEBUG ||
-                target == ICON_TUNER || target == CC_ICON_ROWS
+                target == ICON_TUNER
             fun title(page: Page, app: ApplicationInfo? = null): String = when {
                 titleRes != 0 -> page.text(titleRes)
                 app != null -> app.loadLabel(page.context.packageManager).toString()
@@ -298,7 +291,6 @@ class NativeScreen : SettingsPreferenceFragment() {
             Route(ADS, ShortcutPages::ads, R.string.hc_ads),
             Route(DEBUG, DebugPage::create, R.string.hc_debug),
             Route(ICON_TUNER, IconTunerPages::iconTuner, R.string.hc_icon_tuner),
-            Route(CC_ICON_ROWS, IconTunerPages::ccIconRows, R.string.hc_cc_icon_rows),
         )
         internal fun create(manager: PreferenceManager, target: String?, homeTitle: String?): PreferenceScreen {
             val screen = manager.createPreferenceScreen(manager.context)
@@ -321,10 +313,10 @@ class NativeScreen : SettingsPreferenceFragment() {
             routes.firstOrNull { it.target == target }?.let { link(page, it) }
         }
         @JvmStatic
-        fun link(page: Page, target: String, summaryRes: Int, dependsOn: Array<String>? = null) {
-            routes.firstOrNull { it.target == target }?.let { link(page, it, summaryRes, dependsOn) }
+        fun link(page: Page, target: String, summaryRes: Int) {
+            routes.firstOrNull { it.target == target }?.let { link(page, it, summaryRes) }
         }
-        private fun link(page: Page, route: Route, summaryRes: Int = 0, dependsOn: Array<String>? = null) {
+        private fun link(page: Page, route: Route, summaryRes: Int = 0) {
             val context = page.context
             val pm = context.packageManager
             val app = try {
@@ -342,13 +334,6 @@ class NativeScreen : SettingsPreferenceFragment() {
             val host = context.packageName
             row.title = label
             if (summaryRes != 0) row.summary = page.text(summaryRes)
-            if (dependsOn != null) {
-                row.extras.putStringArray(LIVE_DEPENDS_ON, dependsOn)
-                val resolver = context.contentResolver
-                row.isEnabled = dependsOn.all { dep ->
-                    try { Settings.Global.getInt(resolver, dep, 0) == 1 } catch (_: Throwable) { false }
-                }
-            }
             row.intent = Intent().setClassName(host, "$host.SubSettings")
                 .putExtra(":settings:show_fragment", SettingsHook.SCREEN)
                 .putExtra(":settings:show_fragment_args", args)
