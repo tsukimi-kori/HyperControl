@@ -148,11 +148,10 @@ public final class Entry extends XposedModule {
     }
     public static final class State {
         public static final String MOBILE_TEXT = "hypercontrol_mobile_type_text";
-        public static final String CC_BATTERY_PERCENT_STYLE = "hypercontrol_cc_battery_percent_style";
         public static final String CC_CARRIER_BADGE_ONE = "hypercontrol_cc_carrier_badge_one";
         public static final String CC_CARRIER_BADGE_TWO = "hypercontrol_cc_carrier_badge_two";
         private static final String[] SYSTEM_UI_EXTRA_KEYS = {
-            MOBILE_TEXT, CC_BATTERY_PERCENT_STYLE, CC_CARRIER_BADGE_ONE, CC_CARRIER_BADGE_TWO
+            MOBILE_TEXT, CC_CARRIER_BADGE_ONE, CC_CARRIER_BADGE_TWO
         };
         // Stable feature slots; null entries must not be removed or renumbered.
         private static final String[] KEYS = {
@@ -170,32 +169,30 @@ public final class Entry extends XposedModule {
             "persistent_lockscreen_notifications", // 31
             "icon_cellular_type_single", "icon_cellular_type_small_5ga", // 32–33
             null, "cc_hide_date", "cc_carrier_two_line", // 34–36 (34 retired)
-            "cc_carrier_show_badge", null, "icon_non_default_sim_visibility" // 37–39 (38 retired) — append only
+            "cc_carrier_show_badge", null, "icon_non_default_sim_visibility", // 37–39 (38 retired)
+            "cc_battery_percent_style" // 40 — legacy value 1 enables trailing percentage; append only
         };
         private static final class Snapshot {
             final boolean[] flags;
             final String mobileText;
-            final int ccBatteryPercentStyle;
             final String ccCarrierBadgeOne;
             final String ccCarrierBadgeTwo;
-            Snapshot(boolean[] flags, String mobileText, int ccBatteryPercentStyle,
+            Snapshot(boolean[] flags, String mobileText,
                      String ccCarrierBadgeOne, String ccCarrierBadgeTwo) {
                 this.flags = flags;
                 this.mobileText = mobileText;
-                this.ccBatteryPercentStyle = ccBatteryPercentStyle;
                 this.ccCarrierBadgeOne = ccCarrierBadgeOne;
                 this.ccCarrierBadgeTwo = ccCarrierBadgeTwo;
             }
             boolean sameAs(Snapshot other) {
                 return Arrays.equals(flags, other.flags)
                     && TextUtils.equals(mobileText, other.mobileText)
-                    && ccBatteryPercentStyle == other.ccBatteryPercentStyle
                     && TextUtils.equals(ccCarrierBadgeOne, other.ccCarrierBadgeOne)
                     && TextUtils.equals(ccCarrierBadgeTwo, other.ccCarrierBadgeTwo);
             }
         }
         private static volatile Snapshot snapshot = new Snapshot(
-            new boolean[KEYS.length], null, 0, null, null);
+            new boolean[KEYS.length], null, null, null);
         private static final CopyOnWriteArraySet<Runnable> listeners = new CopyOnWriteArraySet<>();
         private static ContentResolver resolver;
         private static ContentObserver observer;
@@ -206,7 +203,7 @@ public final class Entry extends XposedModule {
         public static synchronized void bind(Context context, String pkg) {
             int[] features = switch (pkg) {
                 case SETTINGS -> new int[]{25};
-                case SYSTEM_UI -> new int[]{0, 7, 8, 9, 10, 12, 24, 28, 29, 30, 31, 32, 33, 35, 36, 37, 39};
+                case SYSTEM_UI -> new int[]{0, 7, 8, 9, 10, 12, 24, 28, 29, 30, 31, 32, 33, 35, 36, 37, 39, 40};
                 case POWER -> new int[]{3, 4};
                 case HTML -> new int[]{5};
                 case DOWNLOADS -> new int[]{6};
@@ -265,16 +262,14 @@ public final class Entry extends XposedModule {
                 loaded[feature] = readInt(setting(KEYS[feature]), 0, loaded[feature] ? 1 : 0) == 1;
             }
             String text = before.mobileText;
-            int ccBatteryStyle = before.ccBatteryPercentStyle;
             String badgeOne = before.ccCarrierBadgeOne;
             String badgeTwo = before.ccCarrierBadgeTwo;
             if (SYSTEM_UI.equals(boundPackage)) {
                 text = readString(MOBILE_TEXT, text);
-                ccBatteryStyle = readInt(CC_BATTERY_PERCENT_STYLE, 0, ccBatteryStyle);
                 badgeOne = readString(CC_CARRIER_BADGE_ONE, badgeOne);
                 badgeTwo = readString(CC_CARRIER_BADGE_TWO, badgeTwo);
             }
-            Snapshot next = new Snapshot(loaded, text, ccBatteryStyle, badgeOne, badgeTwo);
+            Snapshot next = new Snapshot(loaded, text, badgeOne, badgeTwo);
             if (before.sameAs(next)) return;
             snapshot = next;
             StringBuilder changed = new StringBuilder();
@@ -285,8 +280,7 @@ public final class Entry extends XposedModule {
                 }
             }
             if (!TextUtils.equals(before.mobileText, text)) changed.append(" text");
-            if (before.ccBatteryPercentStyle != ccBatteryStyle
-                || !TextUtils.equals(before.ccCarrierBadgeOne, badgeOne)
+            if (!TextUtils.equals(before.ccCarrierBadgeOne, badgeOne)
                 || !TextUtils.equals(before.ccCarrierBadgeTwo, badgeTwo)) {
                 changed.append(" icon");
             }
@@ -305,7 +299,6 @@ public final class Entry extends XposedModule {
             String text = snapshot.mobileText;
             return TextUtils.isEmpty(text) ? null : text;
         }
-        public static int ccBatteryPercentStyle() { return snapshot.ccBatteryPercentStyle; }
         public static String ccCarrierBadgeOne() { return snapshot.ccCarrierBadgeOne; }
         public static String ccCarrierBadgeTwo() { return snapshot.ccCarrierBadgeTwo; }
         public static boolean enabled(int index) {

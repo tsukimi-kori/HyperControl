@@ -125,7 +125,6 @@
     <string name="hc_icon_tuner_desc">移动网络与双层运营商</string>
     <string name="hc_icon_group_mobile">移动网络</string>
     <string name="hc_icon_group_carrier">控制中心运营商</string>
-    <string name="hc_icon_group_battery">控制中心电量</string>
     <string name="hc_icon_cellular_type_single">使用独立网络类型文字</string>
     <string name="hc_icon_cellular_type_single_desc">开启后自动在Wi-Fi下隐藏移动网络类型</string>
     <string name="hc_icon_small_5ga">5GA 使用小号 A</string>
@@ -140,8 +139,5 @@
     <string name="hc_cc_carrier_show_badge_desc">自定义卡槽标签；留空显示 1 或 2</string>
     <string name="hc_cc_carrier_badge_one">卡一标签内容</string>
     <string name="hc_cc_carrier_badge_two">卡二标签内容</string>
-    <string name="hc_cc_battery_style">百分比位置</string>
-    <string name="hc_cc_battery_system">跟随系统</string>
-    <string name="hc_cc_battery_trailing">图标外侧（末端）</string>
-    <string name="hc_cc_battery_leading">图标外侧（前端）</string>
+    <string name="hc_cc_battery_trailing">电池百分比外显</string>
 </resources>

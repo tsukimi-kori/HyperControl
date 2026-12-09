@@ -33,6 +33,7 @@ object AppPages {
         Pages.link(page, Pages.ICON_TUNER, R.string.hc_icon_tuner_desc)
         page.group(R.string.hc_control_center)
             .feature(28, R.string.hc_control_center_shape, R.string.hc_control_center_shape_desc)
+            .feature(40, R.string.hc_cc_battery_trailing, R.string.hc_empty_summary)
         page.group(R.string.hc_super_island)
             .feature(29, R.string.hc_island_pull_down_stretch, R.string.hc_empty_summary)
             .feature(30, R.string.hc_media_island_unlock_whitelist, R.string.hc_empty_summary)

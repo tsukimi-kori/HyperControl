@@ -8,41 +8,32 @@ import java.lang.reflect.Method
 import java.util.WeakHashMap
 
 /**
- * Control-center battery percentage style for `MiuiBatteryMeterView`.
- *
- * Only the expanded QS battery (`mLayoutFromTag == 6`) is adjusted; the collapsed fake mirror
- * retains the native home style so SystemUI's crossfade animation stays intact.
+ * Trailing battery percentage for the expanded control center.
+ * The collapsed fake mirror retains its native style for the host crossfade animation.
  */
 object CcBatteryStyleHook {
     private const val BATTERY_CLASS = "com.android.systemui.statusbar.views.MiuiBatteryMeterView"
-
-    /** Real expanded control-center status bar row; QS_FAKE (5) follows native home style. */
     private const val TAG_CC_STATUS_BAR = 6
-
-    /** `MiuiBatteryMeterView.mBatteryStyle`: battery icon plus outside percentage container. */
     private const val STYLE_ICON_AND_PERCENT = 3
 
     private val hostStyles = WeakHashMap<View, Int>()
     private var tagField: Field? = null
-    private var iconField: Field? = null
-    private var percentField: Field? = null
     private var onBatteryStyleChangedMethod: Method? = null
 
     fun install(loader: ClassLoader) {
         val battery = IconReflect.loadClass(loader, BATTERY_CLASS) ?: return
-        val tag = IconReflect.findField(battery, "mLayoutFromTag")
-        val icon = IconReflect.findField(battery, "mBatteryDigitalView")
-        val percent = IconReflect.findField(battery, "mBatteryPercentContainer")
-        if (tag == null || icon == null || percent == null) return
-        tagField = tag
-        iconField = icon
-        percentField = percent
-
+        val tag = IconReflect.findField(battery, "mLayoutFromTag") ?: return
+        val storedStyle = IconReflect.findField(battery, "mStoreRealStyle") ?: return
         val styleMethod = IconReflect.findMethod(
             battery,
             "onBatteryStyleChanged",
             Int::class.javaPrimitiveType!!,
-        ) ?: IconReflect.findMethod(battery, "onBatteryStyleChanged", 1)
+        ) ?: return
+        if (tag.type != Int::class.javaPrimitiveType ||
+            storedStyle.type != Int::class.javaPrimitiveType ||
+            styleMethod.returnType != Void.TYPE
+        ) return
+        tagField = tag
         onBatteryStyleChangedMethod = styleMethod
 
         IconReflect.hookMethod(styleMethod) { chain ->
@@ -50,33 +41,30 @@ object CcBatteryStyleHook {
             val requested = chain.getArg(0) as? Int ?: return@hookMethod chain.proceed()
             if (!isControlCenter(batteryView)) return@hookMethod chain.proceed()
             hostStyles[batteryView] = requested
-            val style = IconTunerSnapshot.current().ccBatteryPercentStyle
-            if (style == CcBatteryPercentStyle.SYSTEM) {
+            if (!IconTunerSnapshot.current().ccBatteryPercentTrailing) {
                 return@hookMethod chain.proceed()
             }
-            val result = chain.proceed(arrayOf<Any>(STYLE_ICON_AND_PERCENT))
-            IconReflect.setIntField(batteryView, "mStoreRealStyle", requested)
-            result
+            try {
+                chain.proceed(arrayOf<Any>(STYLE_ICON_AND_PERCENT))
+            } finally {
+                // The host reuses this field on later updates; retain its real requested style.
+                storedStyle.setInt(batteryView, requested)
+            }
         }
 
-        val layoutMethod = IconReflect.findMethod(battery, "onLayout", 5)
-        IconReflect.hookMethod(layoutMethod) { chain ->
+        // Track views even when the host's first style callback preceded its control-center tag.
+        IconReflect.hookMethod(IconReflect.findMethod(battery, "onLayout", 5)) { chain ->
             val result = chain.proceed()
             val batteryView = chain.thisObject as? View ?: return@hookMethod result
-            if (isControlCenter(batteryView)) {
-                if (!hostStyles.containsKey(batteryView)) {
-                    hostStyles[batteryView] = readFallbackHostStyle(batteryView)
-                }
-                if (IconTunerSnapshot.current().ccBatteryPercentStyle == CcBatteryPercentStyle.OUTSIDE_LEADING) {
-                    guarded { placeLeading(batteryView) }
-                }
+            if (isControlCenter(batteryView) && !hostStyles.containsKey(batteryView)) {
+                hostStyles[batteryView] = readFallbackHostStyle(batteryView)
             }
             result
         }
     }
 
     fun onConfigChanged(prev: IconTunerSnapshot, next: IconTunerSnapshot) {
-        if (prev.ccBatteryPercentStyle == next.ccBatteryPercentStyle) return
+        if (prev.ccBatteryPercentTrailing == next.ccBatteryPercentTrailing) return
         IconReflect.runOnMain {
             val method = onBatteryStyleChangedMethod
             for ((view, hostStyle) in hostStyles.entries.toList()) {
@@ -104,43 +92,6 @@ object CcBatteryStyleHook {
             Settings.System.getInt(view.context.contentResolver, "battery_indicator_style", 1)
         } catch (_: Throwable) {
             1
-        }
-    }
-
-    private fun placeLeading(view: View) {
-        val icon = iconField?.get(view) as? View ?: return
-        val percent = percentField?.get(view) as? View ?: return
-        // Only style 3 shows both icon and outside percentage container.
-        if (icon.visibility != View.VISIBLE || percent.visibility != View.VISIBLE) return
-        val rtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
-        val leading = if (rtl) view.width - view.paddingStart else view.paddingStart
-        val percentLeft: Int
-        val percentRight: Int
-        val iconLeft: Int
-        val iconRight: Int
-        if (rtl) {
-            percentLeft = leading - percent.width
-            percentRight = leading
-            iconLeft = percentLeft - icon.width
-            iconRight = percentLeft
-        } else {
-            percentLeft = leading
-            percentRight = leading + percent.width
-            iconLeft = percentRight
-            iconRight = percentRight + icon.width
-        }
-        // Keep the host's vertical placement; only swap horizontal order.
-        if (percent.left != percentLeft || percent.right != percentRight) {
-            percent.layout(percentLeft, percent.top, percentRight, percent.bottom)
-        }
-        if (icon.left != iconLeft || icon.right != iconRight) {
-            icon.layout(iconLeft, icon.top, iconRight, icon.bottom)
-        }
-    }
-
-    private inline fun guarded(action: () -> Unit) {
-        runCatching(action).onFailure {
-            Log.w(IconReflect.TAG, "control-center battery layout failed", it)
         }
     }
 }

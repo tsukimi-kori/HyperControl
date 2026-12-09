@@ -125,7 +125,6 @@
     <string name="hc_icon_tuner_desc">Mobile network and two-line carrier</string>
     <string name="hc_icon_group_mobile">Mobile network</string>
     <string name="hc_icon_group_carrier">Control center carrier</string>
-    <string name="hc_icon_group_battery">Control center battery</string>
     <string name="hc_icon_cellular_type_single">Separate network type text</string>
     <string name="hc_icon_cellular_type_single_desc">Standalone 4G/5G text; Automatically hides mobile type on Wi-Fi</string>
     <string name="hc_icon_small_5ga">Smaller A in 5GA</string>
@@ -140,8 +139,5 @@
     <string name="hc_cc_carrier_show_badge_desc">Custom slot badge text; blank defaults to 1 or 2</string>
     <string name="hc_cc_carrier_badge_one">SIM 1 badge</string>
     <string name="hc_cc_carrier_badge_two">SIM 2 badge</string>
-    <string name="hc_cc_battery_style">Battery percentage position</string>
-    <string name="hc_cc_battery_system">Follow system</string>
-    <string name="hc_cc_battery_trailing">Outside icon (trailing)</string>
-    <string name="hc_cc_battery_leading">Outside icon (leading)</string>
+    <string name="hc_cc_battery_trailing">Show battery percentage outside icon</string>
 </resources>

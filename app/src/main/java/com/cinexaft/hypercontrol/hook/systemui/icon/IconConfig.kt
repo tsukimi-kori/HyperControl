@@ -16,7 +16,7 @@ data class IconTunerSnapshot(
     val ccCarrierShowBadge: Boolean,
     val ccCarrierBadgeOne: String,
     val ccCarrierBadgeTwo: String,
-    val ccBatteryPercentStyle: Int,
+    val ccBatteryPercentTrailing: Boolean,
 ) {
     val twoLineEnabled: Boolean get() = ccHideDate && ccCarrierTwoLine
     val typography: MobileTypeTypography
@@ -39,7 +39,7 @@ data class IconTunerSnapshot(
             ccCarrierShowBadge = State.enabled(37),
             ccCarrierBadgeOne = State.ccCarrierBadgeOne().orEmpty(),
             ccCarrierBadgeTwo = State.ccCarrierBadgeTwo().orEmpty(),
-            ccBatteryPercentStyle = State.ccBatteryPercentStyle().coerceIn(0, 2),
+            ccBatteryPercentTrailing = State.enabled(40),
         )
     }
 }
@@ -77,12 +77,6 @@ data class MobileTypeTypography(
     companion object {
         val DISABLED = MobileTypeTypography(enabled = false)
     }
-}
-
-object CcBatteryPercentStyle {
-    const val SYSTEM = 0
-    const val OUTSIDE_TRAILING = 1
-    const val OUTSIDE_LEADING = 2
 }
 
 object IconSlotPolicy {
