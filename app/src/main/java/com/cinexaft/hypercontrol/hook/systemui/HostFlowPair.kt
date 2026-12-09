@@ -67,6 +67,12 @@ internal class HostFlowPair(private val loader: ClassLoader) {
         return pairConstructor!!.newInstance(first, second, transform)
     }
 
+    private val distinctMethod = try {
+        flowKt.getMethod("distinctUntilChanged", flow).apply { isAccessible = true }
+    } catch (_: NoSuchMethodException) { null }
+
+    fun distinct(source: Any): Any = distinctMethod?.invoke(null, source) ?: source
+
     fun stateDecorator(type: Class<*>, current: (Any?) -> Any?): (Any, Any) -> Any {
         if (type == flow) return { _, combined -> combined }
         check(type.isInterface && flow.isAssignableFrom(type))

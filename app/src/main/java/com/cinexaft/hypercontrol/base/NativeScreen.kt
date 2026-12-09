@@ -7,6 +7,8 @@ import com.android.settings.SettingsPreferenceFragment; import com.android.setti
 import com.cinexaft.hypercontrol.base.Entry.State; import com.cinexaft.hypercontrol.base.Entry.Targets.*; import com.cinexaft.hypercontrol.base.PageBridge.Strings; import com.cinexaft.hypercontrol.ui.AppPages; import com.cinexaft.hypercontrol.ui.ShortcutPages; import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean; import miuix.appcompat.app.ActionBar; import miuix.appcompat.app.ActionBarTransitionListener; import miuix.appcompat.app.AlertDialog; import miuix.appcompat.app.AppCompatActivity
 import com.cinexaft.hypercontrol.ui.DebugPage
+import com.cinexaft.hypercontrol.ui.IconTunerPages
+import com.cinexaft.hypercontrol.ui.LivePreference
 import android.database.ContentObserver
 import com.cinexaft.hypercontrol.ui.MobileTextPreference
 import miuix.appcompat.internal.util.FloatingEffectHelper; import miuix.core.util.MiuixUIUtils
@@ -25,16 +27,31 @@ class NativeScreen : SettingsPreferenceFragment() {
 
     private fun refreshOptions() {
         val screen = preferenceScreen ?: return
+        val resolver = screen.context.contentResolver
+        fun dependenciesOk(deps: Array<String>?): Boolean {
+            if (deps == null || deps.isEmpty()) return true
+            for (dep in deps) {
+                val on = try {
+                    Settings.Global.getInt(resolver, dep, 0) == 1
+                } catch (_: Throwable) {
+                    return false
+                }
+                if (!on) return false
+            }
+            return true
+        }
         fun refresh(group: PreferenceGroup) {
             for (index in 0 until group.preferenceCount) {
                 val preference = group.getPreference(index)
                 if (preference is PreferenceGroup) refresh(preference)
                 if (preference is MobileTextPreference) preference.refresh()
+                if (preference is LivePreference) preference.refresh()
                 val setting = preference.extras.getString(LIVE_SETTING) ?: continue
                 if (preference !is SwitchPreference) continue
+                val deps = preference.extras.getStringArray(LIVE_DEPENDS_ON)
                 try {
-                    preference.isChecked = Settings.Global.getInt(screen.context.contentResolver, setting, 0) == 1
-                    preference.isEnabled = true
+                    preference.isChecked = Settings.Global.getInt(resolver, setting, 0) == 1
+                    preference.isEnabled = dependenciesOk(deps)
                     val summary = preference.extras.getInt(LIVE_SUMMARY)
                     preference.summary = Strings.get(screen.context, summary)
                 } catch (error: Throwable) {
@@ -172,7 +189,24 @@ class NativeScreen : SettingsPreferenceFragment() {
         }
         fun group(titleRes: Int) = group(text(titleRes))
         fun feature(id: Int, titleRes: Int, summaryRes: Int) = option(State.key(id), titleRes, summaryRes)
-        fun option(setting: String, titleRes: Int, summaryRes: Int): Page {
+        fun feature(id: Int, titleRes: Int, summaryRes: Int, dependsOn: Array<String>) =
+            option(State.key(id), titleRes, summaryRes, dependsOn)
+        fun feature(
+            id: Int,
+            titleRes: Int,
+            summaryRes: Int,
+            dependsOn: Array<String>? = null,
+            autoEnable: Array<String>? = null,
+        ) = option(State.key(id), titleRes, summaryRes, dependsOn, autoEnable)
+        fun option(setting: String, titleRes: Int, summaryRes: Int): Page =
+            option(setting, titleRes, summaryRes, null, null)
+        fun option(
+            setting: String,
+            titleRes: Int,
+            summaryRes: Int,
+            dependsOn: Array<String>?,
+            autoEnable: Array<String>? = null,
+        ): Page {
             val settingKey = State.setting(setting)
             val resolver = context.contentResolver
             return add(SwitchPreference(context).apply {
@@ -180,6 +214,7 @@ class NativeScreen : SettingsPreferenceFragment() {
                 isPersistent = false
                 extras.putString(LIVE_SETTING, settingKey)
                 extras.putInt(LIVE_SUMMARY, summaryRes)
+                if (dependsOn != null) extras.putStringArray(LIVE_DEPENDS_ON, dependsOn)
                 val readable = try {
                     isChecked = Settings.Global.getInt(resolver, settingKey, 0) == 1
                     true
@@ -187,10 +222,23 @@ class NativeScreen : SettingsPreferenceFragment() {
                     Log.w("HyperControl", "Cannot read $settingKey", error)
                     false
                 }
-                isEnabled = readable
+                val depsOk = dependsOn == null || dependsOn.all { dep ->
+                    try { Settings.Global.getInt(resolver, dep, 0) == 1 } catch (_: Throwable) { false }
+                }
+                isEnabled = readable && depsOk
                 setOnPreferenceChangeListener { _, value ->
+                    val enabled = value as Boolean
                     try {
-                        if (Settings.Global.putInt(resolver, settingKey, if (value as Boolean) 1 else 0)) {
+                        if (Settings.Global.putInt(resolver, settingKey, if (enabled) 1 else 0)) {
+                            if (enabled && autoEnable != null) {
+                                for (targetKey in autoEnable) {
+                                    try {
+                                        Settings.Global.putInt(resolver, targetKey, 1)
+                                    } catch (error: Throwable) {
+                                        Log.w("HyperControl", "Cannot auto-enable $targetKey", error)
+                                    }
+                                }
+                            }
                             return@setOnPreferenceChangeListener true
                         }
                     } catch (error: Throwable) {
@@ -218,8 +266,10 @@ class NativeScreen : SettingsPreferenceFragment() {
         const val EXTENDED = "hc.power_menu_settings"
         const val ADS = "hc.ad_service_settings"
         const val DEBUG = "hc.debug_settings"
+        const val ICON_TUNER = "hc.icon_tuner"
         private class Route(val target: String, val content: (Page) -> Unit, val titleRes: Int = 0) {
-            val shortcut get() = target == EXTENDED || target == ADS || target == DEBUG
+            val shortcut get() = target == EXTENDED || target == ADS || target == DEBUG ||
+                target == ICON_TUNER
             fun title(page: Page, app: ApplicationInfo? = null): String = when {
                 titleRes != 0 -> page.text(titleRes)
                 app != null -> app.loadLabel(page.context.packageManager).toString()
@@ -240,6 +290,7 @@ class NativeScreen : SettingsPreferenceFragment() {
             Route(EXTENDED, ShortcutPages::extended, R.string.hc_extended),
             Route(ADS, ShortcutPages::ads, R.string.hc_ads),
             Route(DEBUG, DebugPage::create, R.string.hc_debug),
+            Route(ICON_TUNER, IconTunerPages::iconTuner, R.string.hc_icon_tuner),
         )
         internal fun create(manager: PreferenceManager, target: String?, homeTitle: String?): PreferenceScreen {
             val screen = manager.createPreferenceScreen(manager.context)
@@ -261,7 +312,11 @@ class NativeScreen : SettingsPreferenceFragment() {
         fun link(page: Page, target: String) {
             routes.firstOrNull { it.target == target }?.let { link(page, it) }
         }
-        private fun link(page: Page, route: Route) {
+        @JvmStatic
+        fun link(page: Page, target: String, summaryRes: Int) {
+            routes.firstOrNull { it.target == target }?.let { link(page, it, summaryRes) }
+        }
+        private fun link(page: Page, route: Route, summaryRes: Int = 0) {
             val context = page.context
             val pm = context.packageManager
             val app = try {
@@ -278,6 +333,7 @@ class NativeScreen : SettingsPreferenceFragment() {
             }
             val host = context.packageName
             row.title = label
+            if (summaryRes != 0) row.summary = page.text(summaryRes)
             row.intent = Intent().setClassName(host, "$host.SubSettings")
                 .putExtra(":settings:show_fragment", SettingsHook.SCREEN)
                 .putExtra(":settings:show_fragment_args", args)
@@ -362,6 +418,7 @@ class NativeScreen : SettingsPreferenceFragment() {
     companion object {
         private const val LIVE_SETTING = "hc.live.setting"
         private const val LIVE_SUMMARY = "hc.live.summary"
+        private const val LIVE_DEPENDS_ON = "hc.live.depends_on"
         const val TITLE_KEY = "title"
     }
 }
